@@ -1,8 +1,12 @@
 import { formatTick, rulerTicks } from '../lib/ruler'
 import { clampFades, supportsVisualFade } from '../lib/fade'
-import { pinchZoom, trackLabelText, trackLabelWidth } from '../lib/layout'
+import { pinchZoom, trackLabelText, trackLabelWidth, zoomScrollLeft } from '../lib/layout'
+import { clamp } from '../lib/time'
 import { useLayoutMode } from '../lib/useLayoutMode'
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+  type PointerEvent as ReactPointerEvent, type Ref,
+} from 'react'
 import { labelTextColor } from '../lib/labels'
 import { useProjectStore } from '../store/projectStore'
 import type { TimelineClip, TrackKind } from '../types'
@@ -19,7 +23,11 @@ function clipColor(clip: TimelineClip): string {
   return '#1d4ed8'
 }
 
-export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
+export interface TimelineHandle {
+  zoomAtPlayhead: (steps: number) => void
+}
+
+export function Timeline({ onShowShortcuts, ref }: { onShowShortcuts: () => void; ref?: Ref<TimelineHandle> }) {
   const tracks = useProjectStore((state) => state.tracks)
   const clips = useProjectStore((state) => state.clips)
   const markers = useProjectStore((state) => state.markers)
@@ -44,6 +52,7 @@ export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
   const splitSelected = useProjectStore((state) => state.splitSelected)
   const deleteSelected = useProjectStore((state) => state.deleteSelected)
   const addTextOverlay = useProjectStore((state) => state.addTextOverlay)
+  const timelineRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const canUndo = useProjectStore((state) => state.past.length > 0)
   const canRedo = useProjectStore((state) => state.future.length > 0)
@@ -100,6 +109,54 @@ export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
   }, [])
 
   const minimumZoom = Math.min(20, 200 / totalDuration, pxPerSecond)
+  const pendingScroll = useRef<number | null>(null)
+  const zoomBy = useCallback((steps: number, clientX?: number) => {
+    const el = scrollRef.current
+    if (!el) return
+    const { pxPerSecond: zoom, playhead } = useProjectStore.getState()
+    const next = clamp(zoom * 1.25 ** steps, minimumZoom, 240)
+    if (next === zoom) return
+
+    // Sticky labels and empty space past the project have no time under the pointer.
+    let anchor = playhead
+    if (clientX !== undefined) {
+      const x = clientX - el.getBoundingClientRect().left - labelWidth
+      const time = (el.scrollLeft + x) / zoom
+      if (x >= 0 && time <= totalDuration) anchor = time
+    }
+    pendingScroll.current = zoomScrollLeft(anchor, zoom, next, el.scrollLeft, el.clientWidth - labelWidth)
+    setPxPerSecond(next, minimumZoom)
+  }, [labelWidth, minimumZoom, setPxPerSecond, totalDuration])
+
+  useImperativeHandle(ref, () => ({ zoomAtPlayhead: zoomBy }), [zoomBy])
+
+  useLayoutEffect(() => {
+    const left = pendingScroll.current
+    pendingScroll.current = null
+    const inner = innerRef.current
+    const el = scrollRef.current
+    if (!inner || !el) return
+    // Even short projects need enough trailing space to hold the anchor after layout.
+    inner.style.minWidth = left ? `calc(100% + ${Math.ceil(left)}px)` : ''
+    if (left !== null) el.scrollLeft = left
+  }, [labelWidth, pxPerSecond, totalDuration])
+
+  useEffect(() => {
+    const el = timelineRef.current
+    if (!el) return
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return
+      event.preventDefault()
+      // Scale small trackpad deltas smoothly, up to one toolbar step per tick.
+      const steps = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL
+        ? clamp(-event.deltaY / 100, -1, 1)
+        : -Math.sign(event.deltaY)
+      zoomBy(steps, event.clientX)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [zoomBy])
+
   const tickStep = pxPerSecond < 30 ? 5 * Math.ceil(20 / pxPerSecond) : pxPerSecond < 50 ? 2 : 1
   const finishDrag = () => {
     const drag = dragRef.current
@@ -130,6 +187,7 @@ export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
   const fitToScreen = () => {
     const containerWidth = scrollRef.current?.clientWidth ?? 800
     const available = Math.max(200, containerWidth - labelWidth - 32)
+    if (innerRef.current) innerRef.current.style.minWidth = ''
     setPxPerSecond(available / totalDuration, minimumZoom)
     if (scrollRef.current) {
       scrollRef.current.scrollLeft = 0
@@ -207,7 +265,7 @@ export function Timeline({ onShowShortcuts }: { onShowShortcuts: () => void }) {
   }
 
   return (
-    <section className="timeline" style={{ ['--track-label-width' as string]: `${labelWidth}px` }}>
+    <section ref={timelineRef} className="timeline" style={{ ['--track-label-width' as string]: `${labelWidth}px` }}>
       <div className="timeline-toolbar" role="toolbar" aria-label="Timeline tools">
         <button
           type="button"

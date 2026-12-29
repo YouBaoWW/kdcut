@@ -7,7 +7,7 @@ import { Preview } from './components/Preview'
 import { Icon } from './components/Icon'
 import { ShortcutsModal } from './components/ShortcutsModal'
 import { StatusToast } from './components/StatusToast'
-import { Timeline } from './components/Timeline'
+import { Timeline, type TimelineHandle } from './components/Timeline'
 import { useLayoutMode } from './lib/useLayoutMode'
 import { useProjectStore } from './store/projectStore'
 
@@ -21,6 +21,7 @@ export default function App() {
   const mediaButtonRef = useRef<HTMLButtonElement>(null)
   const inspectorButtonRef = useRef<HTMLButtonElement>(null)
   const mediaSearchRef = useRef<HTMLInputElement>(null)
+  const timelineRef = useRef<TimelineHandle>(null)
   const previousSheet = useRef<typeof mobileSheet>(null)
   const hydrate = useProjectStore((state) => state.hydrate)
   const hydrated = useProjectStore((state) => state.hydrated)
@@ -118,6 +119,11 @@ export default function App() {
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return
 
+      if (event.key === '=' || event.key === '+' || event.key === '-') {
+        event.preventDefault()
+        timelineRef.current?.zoomAtPlayhead(event.key === '-' ? -1 : 1)
+        return
+      }
       if (helpKey) {
         event.preventDefault()
         setShowShortcuts((open) => !open)
@@ -206,7 +212,7 @@ export default function App() {
         <Preview />
         {phone ? null : <Inspector />}
       </div>
-      <Timeline onShowShortcuts={() => setShowShortcuts(true)} />
+      <Timeline ref={timelineRef} onShowShortcuts={() => setShowShortcuts(true)} />
       {phone ? (
         <>
           {mobileSheet ? (

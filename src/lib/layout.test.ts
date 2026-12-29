@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { layoutModeForSize, pinchZoom, trackLabelText, trackLabelWidth } from './layout'
+import { layoutModeForSize, pinchZoom, trackLabelText, trackLabelWidth, zoomScrollLeft } from './layout'
 
 describe('layoutModeForSize', () => {
   it('uses the phone studio on small portrait screens', () => {
@@ -30,6 +30,27 @@ describe('pinchZoom', () => {
     expect(pinchZoom(100, 150, 80, 20, 240)).toBe(120)
     expect(pinchZoom(100, 10, 80, 20, 240)).toBe(20)
     expect(pinchZoom(100, 400, 80, 20, 240)).toBe(240)
+  })
+})
+
+describe('zoomScrollLeft', () => {
+  it('keeps the time at a visible pointer or playhead fixed in both directions', () => {
+    expect(zoomScrollLeft(10, 80, 100, 320, 1052)).toBe(520)
+    expect(zoomScrollLeft(10, 100, 80, 520, 1052)).toBe(320)
+  })
+
+  it('uses the actual clamped zoom, including fractional values', () => {
+    expect(zoomScrollLeft(2.5, 220, 240, 180, 800)).toBe(230)
+    expect(zoomScrollLeft(24, 10, 8.5, 100, 800)).toBe(64)
+  })
+
+  it('centers an offscreen playhead on either side', () => {
+    expect(zoomScrollLeft(8, 80, 100, 1800, 1000)).toBe(300)
+    expect(zoomScrollLeft(20, 80, 100, 0, 1000)).toBe(1500)
+  })
+
+  it('never scrolls before the start of the timeline', () => {
+    expect(zoomScrollLeft(2, 100, 80, 0, 1000)).toBe(0)
   })
 })
 
